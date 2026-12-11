@@ -1,0 +1,2037 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Manor Escape - 3D Survival Horror</title>
+    <!-- Tailwind CSS for clean, responsive UI overlays -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 from Cloudflare CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts for horror typography and clean HUD -->
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #1c1917;
+            font-family: 'Inter', sans-serif;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .font-horror {
+            font-family: 'Cinzel', serif;
+        }
+        /* Subtle vignette when danger is near */
+        #danger-vignette {
+            pointer-events: none;
+            transition: opacity 0.25s ease-out;
+            background: radial-gradient(circle, rgba(0,0,0,0) 45%, rgba(153, 27, 27, 0.65) 100%);
+        }
+        /* Hiding wardrobe slats overlay */
+        #hiding-overlay {
+            pointer-events: none;
+            background: repeating-linear-gradient(
+                90deg,
+                rgba(15, 10, 8, 0.92) 0px,
+                rgba(15, 10, 8, 0.92) 48px,
+                rgba(0, 0, 0, 0.15) 48px,
+                rgba(0, 0, 0, 0.15) 72px
+            );
+        }
+        /* Custom pulse animation for tension */
+        @keyframes heartbeat {
+            0%, 100% { transform: scale(1); }
+            25% { transform: scale(1.12); }
+            50% { transform: scale(1); }
+            75% { transform: scale(1.08); }
+        }
+        .animate-heartbeat {
+            animation: heartbeat 0.9s infinite;
+        }
+    </style>
+</head>
+<body class="relative text-stone-100">
+
+    <!-- 3D Viewport Container -->
+    <div id="game-container" class="absolute inset-0 w-full h-full"></div>
+
+    <!-- Danger Vignette Overlay -->
+    <div id="danger-vignette" class="fixed inset-0 opacity-0 z-10"></div>
+
+    <!-- Wardrobe Hiding Overlay -->
+    <div id="hiding-overlay" class="fixed inset-0 hidden z-10 flex flex-col items-center justify-end pb-24">
+        <div class="bg-stone-900/90 border border-amber-700/60 px-6 py-3 rounded-xl shadow-2xl text-center">
+            <p class="text-amber-400 font-semibold tracking-wider uppercase text-sm">Hidden Inside Wardrobe</p>
+            <p class="text-stone-300 text-xs mt-1">Press <kbd class="px-2 py-0.5 bg-stone-800 rounded border border-stone-600 font-mono text-amber-300">E</kbd> to step out</p>
+        </div>
+    </div>
+
+    <!-- Active Gameplay HUD -->
+    <div id="hud" class="fixed inset-0 pointer-events-none hidden z-20 flex flex-col justify-between p-4 sm:p-6">
+        <!-- Top Bar: Objectives & Audio Status -->
+        <div class="flex flex-wrap justify-between items-start gap-4">
+            <!-- Escape Checklist -->
+            <div class="bg-stone-900/80 backdrop-blur-md border border-stone-700/80 rounded-xl p-4 shadow-xl max-w-xs">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="font-horror text-amber-500 font-bold text-sm tracking-widest uppercase">Front Door Locks</h2>
+                    <span id="locks-counter" class="text-xs font-bold bg-amber-950 text-amber-300 px-2 py-0.5 rounded-full border border-amber-700/50">0 / 3</span>
+                </div>
+                <ul class="space-y-1.5 text-xs sm:text-sm">
+                    <li id="obj-crowbar" class="flex items-center gap-2 text-stone-300">
+                        <span class="w-4 h-4 rounded-full border border-stone-500 flex items-center justify-center text-[10px]"></span>
+                        <span>Pry Wooden Planks (Crowbar)</span>
+                    </li>
+                    <li id="obj-fuse" class="flex items-center gap-2 text-stone-300">
+                        <span class="w-4 h-4 rounded-full border border-stone-500 flex items-center justify-center text-[10px]"></span>
+                        <span>Power Keypad (Main Fuse)</span>
+                    </li>
+                    <li id="obj-key" class="flex items-center gap-2 text-stone-300">
+                        <span class="w-4 h-4 rounded-full border border-stone-500 flex items-center justify-center text-[10px]"></span>
+                        <span>Unlock Deadbolt (Master Key)</span>
+                    </li>
+                </ul>
+            </div>
+
+            <!-- Right Status: Stalker Alert & Sound Toggle -->
+            <div class="flex flex-col items-end gap-2">
+                <button id="mute-btn" class="pointer-events-auto bg-stone-900/80 hover:bg-stone-800 border border-stone-700 text-stone-200 px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition shadow-lg">
+                    <span id="mute-icon">🔊</span>
+                    <span id="mute-label">Audio On (M)</span>
+                </button>
+                <div id="chase-badge" class="hidden bg-red-950/90 border border-red-500 text-red-200 px-3.5 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider shadow-lg animate-heartbeat flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping"></span>
+                    <span>She Sees You! Hide or Run!</span>
+                </div>
+                <div id="noise-badge" class="hidden bg-amber-950/90 border border-amber-500 text-amber-200 px-3.5 py-1.5 rounded-xl text-xs font-semibold tracking-wide shadow-lg">
+                    <span>⚠️ She heard a noise!</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Center Crosshair & Interaction Prompt -->
+        <div class="flex flex-col items-center justify-center my-auto">
+            <!-- Dynamic Crosshair -->
+            <div id="crosshair" class="w-2.5 h-2.5 rounded-full bg-white/80 border border-black/60 shadow transition-transform duration-150"></div>
+            <!-- Contextual Action Prompt -->
+            <div id="interact-prompt" class="mt-4 hidden bg-stone-900/90 border border-amber-500/70 px-4 py-2 rounded-xl shadow-2xl text-center">
+                <p id="interact-text" class="text-sm font-medium text-amber-100">Press [E] to Interact</p>
+            </div>
+            <!-- Toast Feedback Message -->
+            <div id="toast-msg" class="mt-3 hidden bg-stone-950/90 border border-stone-600 px-4 py-1.5 rounded-lg text-xs text-stone-200 shadow-lg"></div>
+        </div>
+
+        <!-- Bottom Bar: Held Item, Stamina & Controls Hint -->
+        <div class="flex flex-wrap items-end justify-between gap-4">
+            <!-- Held Item Card -->
+            <div class="bg-stone-900/85 backdrop-blur-md border border-stone-700/80 rounded-xl p-3.5 shadow-xl min-w-[200px]">
+                <div class="text-[11px] uppercase tracking-wider text-stone-400 font-semibold">Held Item</div>
+                <div id="held-item-name" class="text-base font-bold text-amber-400 mt-0.5">Empty Hands</div>
+                <div id="drop-hint" class="text-[11px] text-stone-400 mt-1 hidden">Press <kbd class="bg-stone-800 px-1.5 py-0.5 rounded text-stone-200">Q</kbd> to drop (makes noise)</div>
+            </div>
+
+            <!-- Stamina & Posture -->
+            <div class="bg-stone-900/85 backdrop-blur-md border border-stone-700/80 rounded-xl p-3.5 shadow-xl w-64">
+                <div class="flex justify-between items-center text-xs mb-1.5">
+                    <span id="posture-label" class="font-semibold text-stone-300">Standing</span>
+                    <span id="stamina-text" class="text-stone-400 font-mono">100%</span>
+                </div>
+                <div class="w-full h-2.5 bg-stone-800 rounded-full overflow-hidden border border-stone-700">
+                    <div id="stamina-bar" class="h-full bg-emerald-500 transition-all duration-100" style="width: 100%;"></div>
+                </div>
+                <div class="flex justify-between text-[10px] text-stone-400 mt-2">
+                    <span>[WASD] Move</span>
+                    <span>[Shift] Sprint</span>
+                    <span>[C] Crouch</span>
+                    <span>[E] Use</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pause / Pointer Unlocked Overlay -->
+    <div id="pause-screen" class="fixed inset-0 bg-stone-950/75 backdrop-blur-sm hidden z-30 flex items-center justify-center p-4">
+        <div class="bg-stone-900 border border-stone-700 rounded-2xl p-8 max-w-md w-full text-center shadow-2xl">
+            <h2 class="font-horror text-3xl text-amber-500 font-bold mb-2">Game Paused</h2>
+            <p class="text-stone-300 text-sm mb-6">Click below to lock your cursor and continue escaping the manor.</p>
+            <button id="resume-btn" class="w-full py-3 px-6 bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold rounded-xl transition shadow-lg cursor-pointer">
+                Resume Game
+            </button>
+        </div>
+    </div>
+
+    <!-- Start Menu Screen -->
+    <div id="start-screen" class="fixed inset-0 bg-stone-950/85 backdrop-blur-md z-40 flex items-center justify-center p-4 overflow-y-auto">
+        <div class="bg-stone-900/95 border border-stone-700/90 rounded-2xl p-6 sm:p-10 max-w-2xl w-full shadow-2xl my-auto">
+            <div class="text-center mb-6">
+                <span class="inline-block px-3 py-1 rounded-full bg-amber-950/80 border border-amber-700/50 text-amber-400 text-xs font-semibold tracking-widest uppercase mb-3">
+                    Grounded Survival Horror
+                </span>
+                <h1 class="font-horror text-4xl sm:text-5xl font-extrabold text-stone-100 tracking-wide">
+                    THE MANOR ESCAPE
+                </h1>
+                <p class="text-stone-300 text-sm sm:text-base mt-3 max-w-lg mx-auto leading-relaxed">
+                    You are trapped inside an overcast, sunlit countryside manor. The Grounded Caretaker patrols the halls—she walks solidly on the floors, respects walls and closed doors, and hunts by sight and sound.
+                </p>
+            </div>
+
+            <!-- Fair Rules & Controls Grid -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-7 text-left">
+                <div class="bg-stone-950/70 border border-stone-800 rounded-xl p-4">
+                    <h3 class="text-amber-400 font-bold text-xs uppercase tracking-wider mb-2">How to Escape</h3>
+                    <ul class="text-xs text-stone-300 space-y-1.5">
+                        <li>• Search the <strong class="text-white">Kitchen, Living Room, Study & Bedroom</strong> for 3 tools.</li>
+                        <li>• Bring the <strong class="text-amber-300">Crowbar, Main Fuse, and Master Key</strong> to the Front Foyer Door.</li>
+                        <li>• Unlock all 3 mechanisms and open the exit door to escape.</li>
+                    </ul>
+                </div>
+                <div class="bg-stone-950/70 border border-stone-800 rounded-xl p-4">
+                    <h3 class="text-emerald-400 font-bold text-xs uppercase tracking-wider mb-2">Fair Stealth & Controls</h3>
+                    <ul class="text-xs text-stone-300 space-y-1.5">
+                        <li>• <strong class="text-white">WASD</strong> to move, <strong class="text-white">Mouse</strong> to look, <strong class="text-white">E</strong> to interact/hide.</li>
+                        <li>• <strong class="text-white">Shift</strong> to sprint (you are faster than her, but loud!).</li>
+                        <li>• <strong class="text-white">C</strong> to crouch silently, <strong class="text-white">Q</strong> to drop items as noise lures, or hide inside <strong class="text-amber-300">Wardrobes</strong>.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <button id="start-btn" class="w-full py-4 px-8 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-stone-950 font-extrabold text-lg rounded-xl shadow-xl transition transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer">
+                Enter the Manor
+            </button>
+        </div>
+    </div>
+
+    <!-- Game Over ("Caught!") Screen -->
+    <div id="gameover-screen" class="fixed inset-0 bg-red-950/90 backdrop-blur-md hidden z-50 flex items-center justify-center p-4">
+        <div class="bg-stone-950 border-2 border-red-800 rounded-2xl p-8 sm:p-10 max-w-md w-full text-center shadow-2xl">
+            <div class="w-16 h-16 rounded-full bg-red-950 border border-red-600 flex items-center justify-center mx-auto mb-4 text-3xl">
+                🪓
+            </div>
+            <h2 class="font-horror text-4xl font-extrabold text-red-500 tracking-wider mb-2">CAUGHT!</h2>
+            <p id="gameover-reason" class="text-stone-300 text-sm mb-6 leading-relaxed">
+                The Caretaker cornered you in the hallway. Remember to close doors behind you, crouch near her, and hide in wooden wardrobes when chased!
+            </p>
+            <button id="retry-btn" class="w-full py-3.5 px-6 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl transition shadow-lg cursor-pointer">
+                Play Again
+            </button>
+        </div>
+    </div>
+
+    <!-- Victory ("Escaped!") Screen -->
+    <div id="victory-screen" class="fixed inset-0 bg-emerald-950/90 backdrop-blur-md hidden z-50 flex items-center justify-center p-4">
+        <div class="bg-stone-950 border-2 border-emerald-600 rounded-2xl p-8 sm:p-10 max-w-md w-full text-center shadow-2xl">
+            <div class="w-16 h-16 rounded-full bg-emerald-950 border border-emerald-500 flex items-center justify-center mx-auto mb-4 text-3xl">
+                🌅
+            </div>
+            <h2 class="font-horror text-4xl font-extrabold text-emerald-400 tracking-wider mb-2">ESCAPED!</h2>
+            <p class="text-stone-300 text-sm mb-2">
+                You unlocked all three seals on the Front Manor Door and stepped out into the fresh morning air!
+            </p>
+            <p id="escape-time-stat" class="text-amber-400 font-mono text-sm font-bold mb-6">Escape Time: 00:00</p>
+            <button id="play-again-btn" class="w-full py-3.5 px-6 bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-extrabold rounded-xl transition shadow-lg cursor-pointer">
+                Play Again
+            </button>
+        </div>
+    </div>
+
+    <script>
+    /**
+     * ============================================================================
+     * THE MANOR ESCAPE - COMPLETE 3D SURVIVAL HORROR ENGINE
+     * ============================================================================
+     * Architecture Overview:
+     * 1. SoundEngine: Procedural Web Audio API synthesizer for footsteps, creaking
+     *    doors, tension heartbeat, item pickups, distraction thuds, and alerts.
+     * 2. WorldMap & Pathfinding: 2D grid-backed 3D architectural layout (14x14 cells,
+     *    each 3.0m x 3.0m = 42m x 42m manor) with solid walls, large daylight windows,
+     *    openable/closable doors, furniture, wardrobes, and an A* pathfinder so the
+     *    Caretaker walks around walls and through doorways—never clipping through geometry.
+     * 3. StalkerAI ("The Caretaker"): Articulated 3D humanoid mesh grounded at y=0,
+     *    with Patrol, Investigate Noise, Search, and Chase finite states, raycasted
+     *    line-of-sight blocked by walls/closed doors, and fair movement speeds.
+     * 4. PlayerController: First-person PointerLock movement with smooth AABB sliding
+     *    wall collision, stamina-governed sprint, quiet crouch, wardrobe hiding,
+     *    and interactive raycast object pickup/usage.
+     */
+
+    // ============================================================================
+    // 1. PROCEDURAL WEB AUDIO ENGINE (No External Sound URLs Needed)
+    // ============================================================================
+    class SoundEngine {
+        constructor() {
+            this.ctx = null;
+            this.muted = false;
+            this.lastHeartbeatTime = 0;
+        }
+
+        init() {
+            if (!this.ctx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                this.ctx = new AudioContext();
+            }
+            if (this.ctx.state === 'suspended') {
+                this.ctx.resume();
+            }
+        }
+
+        toggleMute() {
+            this.muted = !this.muted;
+            return this.muted;
+        }
+
+        playFootstep(isSprint = false, isEnemy = false, volumeScale = 1.0) {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+
+            // Low wooden floor thud
+            osc.type = isEnemy ? 'triangle' : 'sine';
+            const baseFreq = isEnemy ? 68 : (isSprint ? 95 : 80);
+            osc.frequency.setValueAtTime(baseFreq + Math.random() * 12, now);
+            osc.frequency.exponentialRampToValueAtTime(28, now + 0.11);
+
+            const peakGain = (isEnemy ? 0.28 : (isSprint ? 0.16 : 0.08)) * Math.max(0, Math.min(1, volumeScale));
+            gain.gain.setValueAtTime(peakGain, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.13);
+        }
+
+        playDoorCreak(opening = true) {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(opening ? 140 : 210, now);
+            osc.frequency.linearRampToValueAtTime(opening ? 230 : 125, now + 0.35);
+
+            // Filter to soften sawtooth into wood creak
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.value = 320;
+            filter.Q.value = 4.0;
+
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(0.14, now + 0.08);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.4);
+        }
+
+        playPickup() {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(520, now);
+            osc.frequency.exponentialRampToValueAtTime(880, now + 0.14);
+
+            gain.gain.setValueAtTime(0.15, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.17);
+        }
+
+        playDropNoise() {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(160, now);
+            osc.frequency.exponentialRampToValueAtTime(45, now + 0.18);
+
+            gain.gain.setValueAtTime(0.22, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.22);
+        }
+
+        playUnlockStep() {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            [440, 660].forEach((freq, idx) => {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.1);
+                gain.gain.setValueAtTime(0.18, now + idx * 0.1);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.22);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now + idx * 0.1);
+                osc.stop(now + idx * 0.1 + 0.24);
+            });
+        }
+
+        playAlertStinger() {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(290, now);
+            osc.frequency.linearRampToValueAtTime(185, now + 0.45);
+
+            gain.gain.setValueAtTime(0.2, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.5);
+        }
+
+        playHeartbeat(intensity = 0.5) {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            if (now - this.lastHeartbeatTime < Math.max(0.45, 1.1 - intensity * 0.6)) return;
+            this.lastHeartbeatTime = now;
+
+            [0, 0.16].forEach((offset, i) => {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(i === 0 ? 62 : 52, now + offset);
+                osc.frequency.exponentialRampToValueAtTime(26, now + offset + 0.12);
+
+                gain.gain.setValueAtTime(0.22 * intensity, now + offset);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.14);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now + offset);
+                osc.stop(now + offset + 0.15);
+            });
+        }
+
+        playJumpscare() {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            [110, 146, 233].forEach((freq) => {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(freq, now);
+                osc.frequency.linearRampToValueAtTime(freq * 0.6, now + 0.7);
+                gain.gain.setValueAtTime(0.25, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.76);
+            });
+        }
+
+        playVictory() {
+            if (this.muted || !this.ctx) return;
+            const now = this.ctx.currentTime;
+            [392.00, 493.88, 587.33, 783.99].forEach((freq, idx) => {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+                gain.gain.setValueAtTime(0.2, now + idx * 0.14);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.55);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now + idx * 0.14);
+                osc.stop(now + idx * 0.14 + 0.6);
+            });
+        }
+    }
+
+    // ============================================================================
+    // 2. PROCEDURAL TEXTURES FOR BRIGHT, ATMOSPHERIC MANOR MATERIALS
+    // ============================================================================
+    function createProceduralTexture(type) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+
+        if (type === 'woodFloor') {
+            ctx.fillStyle = '#6d4c33';
+            ctx.fillRect(0, 0, 256, 256);
+            for (let y = 0; y < 256; y += 32) {
+                ctx.fillStyle = (y / 32) % 2 === 0 ? '#765238' : '#63432c';
+                ctx.fillRect(0, y, 256, 30);
+                ctx.fillStyle = '#3d2818';
+                ctx.fillRect(0, y + 30, 256, 2);
+                // Wood grain streaks
+                ctx.fillStyle = 'rgba(40, 24, 12, 0.18)';
+                for (let i = 0; i < 6; i++) {
+                    ctx.fillRect(Math.random() * 200, y + 4 + i * 4, 40 + Math.random() * 60, 1.5);
+                }
+            }
+        } else if (type === 'wallpaper') {
+            // Warm aged sage/cream striped manor wallpaper (bright & readable)
+            ctx.fillStyle = '#cfc7b2';
+            ctx.fillRect(0, 0, 256, 256);
+            ctx.fillStyle = '#beb49b';
+            for (let x = 0; x < 256; x += 32) {
+                ctx.fillRect(x, 0, 14, 256);
+            }
+            // Subtle aged plaster mottling
+            for (let i = 0; i < 180; i++) {
+                ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(90,80,65,0.07)';
+                ctx.fillRect(Math.random() * 256, Math.random() * 256, 8, 8);
+            }
+        } else if (type === 'doorWood') {
+            ctx.fillStyle = '#5c3822';
+            ctx.fillRect(0, 0, 256, 256);
+            ctx.strokeStyle = '#3b2112';
+            ctx.lineWidth = 10;
+            ctx.strokeRect(18, 18, 220, 100);
+            ctx.strokeRect(18, 138, 220, 100);
+        } else if (type === 'ceiling') {
+            ctx.fillStyle = '#ded8c8';
+            ctx.fillRect(0, 0, 256, 256);
+            ctx.fillStyle = '#c4bca8';
+            for (let x = 0; x < 256; x += 64) {
+                ctx.fillRect(x, 0, 6, 256);
+            }
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+    }
+
+    // ============================================================================
+    // 3. MANOR LAYOUT, COLLISION & A* PATHFINDING ENGINE
+    // ============================================================================
+    /**
+     * Grid Legend (14 columns x 14 rows, CELL_SIZE = 3.2m):
+     * '#' = Solid Exterior/Interior Wall
+     * 'W' = Exterior Wall with Large Overcast Daylight Window (lets sunlight in!)
+     * '.' = Walkable Floor
+     * 'D' = Interior Wooden Door (openable/closable; AI can open after brief pause)
+     * 'E' = Front Exit Door (Main objective in South Foyer)
+     * 'H' = Hiding Wardrobe (Player can enter with [E] to break line of sight)
+     * 'T' = Furniture obstacle (Table/Desk/Bed - blocks movement, items spawn on top)
+     */
+    const CELL_SIZE = 3.2;
+    const WALL_HEIGHT = 3.8;
+    const MANOR_BLUEPRINT = [
+        "##W###W###W###", // Row 0: North Exterior
+        "#..T..#...T..#", // Row 1: NW Bedroom | NE Study
+        "W..H..D......W", // Row 2: Bedroom Wardrobe & Door to Study
+        "#.....#...H..#", // Row 3: Bedroom & Study
+        "###D######D###", // Row 4: Doors into Central North Hallway
+        "#............#", // Row 5: Wide Main Corridor
+        "W...T....T...W", // Row 6: Corridor / Gallery
+        "#............#", // Row 7: Wide Main Corridor
+        "###D######D###", // Row 8: Doors to Living Room (SW) & Kitchen (SE)
+        "#..H..#......#", // Row 9: Living Room Wardrobe | Kitchen
+        "W..T..D...T..W", // Row 10: Living Room | Kitchen Counter
+        "#.....#......#", // Row 11: Living Room | Kitchen
+        "#####D##D#####", // Row 12: Doors into Front Foyer
+        "#####.E.######"  // Row 13: Front Foyer & Locked Exit Door at (6, 13)
+    ];
+
+    const GRID_ROWS = MANOR_BLUEPRINT.length;
+    const GRID_COLS = MANOR_BLUEPRINT[0].length;
+
+    class ManorWorld {
+        constructor(scene, sound) {
+            this.scene = scene;
+            this.sound = sound;
+            this.grid = [];
+            this.wallBoxes = [];       // Static AABB colliders for walls & furniture
+            this.doors = [];           // Interactive interior doors
+            this.wardrobes = [];       // Interactive hiding spots
+            this.items = [];           // Collectible escape tools
+            this.exitDoor = null;      // Main escape door object
+            this.ceilingLights = [];
+
+            this.textures = {
+                floor: createProceduralTexture('woodFloor'),
+                wall: createProceduralTexture('wallpaper'),
+                door: createProceduralTexture('doorWood'),
+                ceiling: createProceduralTexture('ceiling')
+            };
+            this.textures.floor.repeat.set(14, 14);
+            this.textures.ceiling.repeat.set(14, 14);
+
+            this.buildGeometry();
+            this.spawnEscapeItems();
+        }
+
+        gridToWorld(col, row) {
+            return new THREE.Vector3(
+                (col + 0.5) * CELL_SIZE,
+                0,
+                (row + 0.5) * CELL_SIZE
+            );
+        }
+
+        worldToGrid(x, z) {
+            return {
+                col: Math.max(0, Math.min(GRID_COLS - 1, Math.floor(x / CELL_SIZE))),
+                row: Math.max(0, Math.min(GRID_ROWS - 1, Math.floor(z / CELL_SIZE)))
+            };
+        }
+
+        buildGeometry() {
+            const totalW = GRID_COLS * CELL_SIZE;
+            const totalD = GRID_ROWS * CELL_SIZE;
+
+            // 1. Bright Overcast Sky & Courtyard Backdrop outside windows
+            this.scene.background = new THREE.Color(0x9fb2bf);
+            this.scene.fog = new THREE.FogExp2(0x9fb2bf, 0.014);
+
+            // Exterior Courtyard Ground (visible through windows)
+            const grassMat = new THREE.MeshLambertMaterial({ color: 0x4b6344 });
+            const courtyard = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), grassMat);
+            courtyard.rotation.x = -Math.PI / 2;
+            courtyard.position.set(totalW / 2, -0.05, totalD / 2);
+            this.scene.add(courtyard);
+
+            // 2. Manor Hardwood Floor
+            const floorMat = new THREE.MeshStandardMaterial({
+                map: this.textures.floor,
+                roughness: 0.72,
+                metalness: 0.05
+            });
+            const floor = new THREE.Mesh(new THREE.PlaneGeometry(totalW, totalD), floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.set(totalW / 2, 0, totalD / 2);
+            floor.receiveShadow = true;
+            this.scene.add(floor);
+
+            // 3. Manor Ceiling
+            const ceilMat = new THREE.MeshStandardMaterial({
+                map: this.textures.ceiling,
+                roughness: 0.85
+            });
+            const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(totalW, totalD), ceilMat);
+            ceiling.rotation.x = Math.PI / 2;
+            ceiling.position.set(totalW / 2, WALL_HEIGHT, totalD / 2);
+            this.scene.add(ceiling);
+
+            // Materials
+            const wallMat = new THREE.MeshStandardMaterial({
+                map: this.textures.wall,
+                roughness: 0.8
+            });
+            const trimMat = new THREE.MeshStandardMaterial({ color: 0x3f2a1d, roughness: 0.7 });
+            const glassMat = new THREE.MeshPhysicalMaterial({
+                color: 0xdbeafe,
+                transparent: true,
+                opacity: 0.35,
+                roughness: 0.1
+            });
+
+            // 4. Build Grid Cells
+            for (let r = 0; r < GRID_ROWS; r++) {
+                this.grid[r] = [];
+                for (let c = 0; c < GRID_COLS; c++) {
+                    const ch = MANOR_BLUEPRINT[r][c];
+                    const pos = this.gridToWorld(c, r);
+                    this.grid[r][c] = { type: ch, col: c, row: r, doorObj: null };
+
+                    if (ch === '#') {
+                        // Full Solid Wall
+                        const wall = new THREE.Mesh(
+                            new THREE.BoxGeometry(CELL_SIZE, WALL_HEIGHT, CELL_SIZE),
+                            wallMat
+                        );
+                        wall.position.set(pos.x, WALL_HEIGHT / 2, pos.z);
+                        wall.castShadow = true;
+                        wall.receiveShadow = true;
+                        this.scene.add(wall);
+                        this.addStaticCollider(pos.x, pos.z, CELL_SIZE, CELL_SIZE);
+                    } else if (ch === 'W') {
+                        // Windowed Wall (Bottom sill + Top header + Glass + Mullions)
+                        const sillH = 1.05;
+                        const topH = 0.85;
+                        const winH = WALL_HEIGHT - sillH - topH;
+
+                        const sill = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, sillH, CELL_SIZE), wallMat);
+                        sill.position.set(pos.x, sillH / 2, pos.z);
+                        this.scene.add(sill);
+
+                        const header = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, topH, CELL_SIZE), wallMat);
+                        header.position.set(pos.x, WALL_HEIGHT - topH / 2, pos.z);
+                        this.scene.add(header);
+
+                        // Window glass pane & frame
+                        const pane = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE * 0.92, winH, 0.15), glassMat);
+                        pane.position.set(pos.x, sillH + winH / 2, pos.z);
+                        if (c === 0 || c === GRID_COLS - 1) pane.rotation.y = Math.PI / 2;
+                        this.scene.add(pane);
+
+                        // Solid collision so nobody walks through windows
+                        this.addStaticCollider(pos.x, pos.z, CELL_SIZE, CELL_SIZE);
+                    } else if (ch === 'D') {
+                        // Doorway Frame + Hinged Openable Wooden Door
+                        this.createDoorway(c, r, pos, wallMat, trimMat);
+                    } else if (ch === 'E') {
+                        // Locked Main Exit Door with 3 Seals (Planks, Electronic Fuse Box, Deadbolt)
+                        this.createExitDoor(c, r, pos, wallMat, trimMat);
+                    } else if (ch === 'H') {
+                        // Tall Hiding Wardrobe
+                        this.createWardrobe(c, r, pos, trimMat);
+                    } else if (ch === 'T') {
+                        // Sturdy Wooden Table (Furnishes rooms & holds items)
+                        this.createTable(c, r, pos, trimMat);
+                    }
+                }
+            }
+
+            // 5. Well-Lit Atmospheric Lighting (Overcast Daylight + Warm Interior Bulbs)
+            const hemiLight = new THREE.HemisphereLight(0xe6f0ff, 0x6b533b, 0.95);
+            hemiLight.position.set(totalW / 2, WALL_HEIGHT + 4, totalD / 2);
+            this.scene.add(hemiLight);
+
+            // Directional Sun/Overcast Light shining through windows
+            const dirLight = new THREE.DirectionalLight(0xfff5e4, 0.85);
+            dirLight.position.set(-12, 26, 18);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 1;
+            dirLight.shadow.camera.far = 85;
+            const d = 32;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            this.scene.add(dirLight);
+
+            // Warm Manor Ceiling Lamps in each room so corners are clearly visible
+            const lampCoords = [
+                [3, 2], [10, 2],   // Bedroom & Study
+                [3, 6], [10, 6],   // Central Hallway
+                [3, 10], [10, 10], // Living Room & Kitchen
+                [6.5, 12.5]        // Front Foyer
+            ];
+            lampCoords.forEach(([lc, lr]) => {
+                const lp = this.gridToWorld(lc, lr);
+                const bulb = new THREE.PointLight(0xffdfa8, 0.72, 16, 1.5);
+                bulb.position.set(lp.x, WALL_HEIGHT - 0.45, lp.z);
+                this.scene.add(bulb);
+
+                // Visual brass lampshade
+                const shade = new THREE.Mesh(
+                    new THREE.ConeGeometry(0.32, 0.22, 12),
+                    new THREE.MeshStandardMaterial({ color: 0x855828, roughness: 0.4 })
+                );
+                shade.position.set(lp.x, WALL_HEIGHT - 0.2, lp.z);
+                this.scene.add(shade);
+                this.ceilingLights.push(bulb);
+            });
+        }
+
+        addStaticCollider(cx, cz, width, depth) {
+            this.wallBoxes.push({
+                minX: cx - width / 2,
+                maxX: cx + width / 2,
+                minZ: cz - depth / 2,
+                maxZ: cz + depth / 2
+            });
+        }
+
+        createDoorway(col, row, pos, wallMat, trimMat) {
+            // Determine orientation: horizontal wall (walls left/right) vs vertical wall (walls north/south)
+            const northWall = row > 0 && (MANOR_BLUEPRINT[row - 1][col] === '#' || MANOR_BLUEPRINT[row - 1][col] === 'W');
+            const isVerticalWall = northWall; // Door spans Z if north/south are walls, else spans X
+
+            const doorW = 1.45;
+            const doorH = 2.65;
+            const sideWallW = (CELL_SIZE - doorW) / 2;
+
+            // Header above doorway
+            const header = new THREE.Mesh(
+                new THREE.BoxGeometry(
+                    isVerticalWall ? CELL_SIZE : CELL_SIZE,
+                    WALL_HEIGHT - doorH,
+                    isVerticalWall ? CELL_SIZE : CELL_SIZE
+                ),
+                wallMat
+            );
+            header.position.set(pos.x, doorH + (WALL_HEIGHT - doorH) / 2, pos.z);
+            this.scene.add(header);
+
+            // Side jamb walls so doorway fits seamlessly into neighboring walls
+            if (!isVerticalWall) {
+                // Wall runs East-West; doorway faces North-South
+                const leftJamb = new THREE.Mesh(new THREE.BoxGeometry(sideWallW, doorH, CELL_SIZE), wallMat);
+                leftJamb.position.set(pos.x - doorW / 2 - sideWallW / 2, doorH / 2, pos.z);
+                this.scene.add(leftJamb);
+                this.addStaticCollider(leftJamb.position.x, pos.z, sideWallW, CELL_SIZE);
+
+                const rightJamb = new THREE.Mesh(new THREE.BoxGeometry(sideWallW, doorH, CELL_SIZE), wallMat);
+                rightJamb.position.set(pos.x + doorW / 2 + sideWallW / 2, doorH / 2, pos.z);
+                this.scene.add(rightJamb);
+                this.addStaticCollider(rightJamb.position.x, pos.z, sideWallW, CELL_SIZE);
+            } else {
+                // Wall runs North-South; doorway faces East-West
+                const topJamb = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, doorH, sideWallW), wallMat);
+                topJamb.position.set(pos.x, doorH / 2, pos.z - doorW / 2 - sideWallW / 2);
+                this.scene.add(topJamb);
+                this.addStaticCollider(pos.x, topJamb.position.z, CELL_SIZE, sideWallW);
+
+                const botJamb = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, doorH, sideWallW), wallMat);
+                botJamb.position.set(pos.x, doorH / 2, pos.z + doorW / 2 + sideWallW / 2);
+                this.scene.add(botJamb);
+                this.addStaticCollider(pos.x, botJamb.position.z, CELL_SIZE, sideWallW);
+            }
+
+            // Pivoting Wooden Door Leaf
+            const pivot = new THREE.Group();
+            if (!isVerticalWall) {
+                pivot.position.set(pos.x - doorW / 2, 0, pos.z);
+            } else {
+                pivot.position.set(pos.x, 0, pos.z - doorW / 2);
+                pivot.rotation.y = -Math.PI / 2;
+            }
+
+            const leafMat = new THREE.MeshStandardMaterial({ map: this.textures.door, roughness: 0.65 });
+            const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.14), leafMat);
+            leaf.position.set(doorW / 2, doorH / 2, 0);
+            leaf.castShadow = true;
+            leaf.receiveShadow = true;
+
+            // Brass doorknob
+            const knob = new THREE.Mesh(
+                new THREE.SphereGeometry(0.07, 10, 10),
+                new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.8, roughness: 0.25 })
+            );
+            knob.position.set(doorW - 0.18, 1.15, 0.1);
+            leaf.add(knob);
+
+            pivot.add(leaf);
+            this.scene.add(pivot);
+
+            const doorObj = {
+                col,
+                row,
+                pos: pos.clone(),
+                pivot,
+                leaf,
+                isVerticalWall,
+                isOpen: false,
+                baseRotY: pivot.rotation.y,
+                targetRotY: pivot.rotation.y
+            };
+            leaf.userData.interactType = 'door';
+            leaf.userData.doorObj = doorObj;
+            this.doors.push(doorObj);
+            this.grid[row][col].doorObj = doorObj;
+        }
+
+        createExitDoor(col, row, pos, wallMat, trimMat) {
+            // Heavy Double-Reinforced Front Exit Door
+            const doorMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.6 });
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(CELL_SIZE, WALL_HEIGHT, 0.45), doorMat);
+            mesh.position.set(pos.x, WALL_HEIGHT / 2, pos.z + 0.6);
+            this.scene.add(mesh);
+            this.addStaticCollider(pos.x, pos.z + 0.6, CELL_SIZE, 0.55);
+
+            // Visual Seal 1: Nailed Wooden Planks (Removed by Crowbar)
+            const planksGroup = new THREE.Group();
+            const plankMat = new THREE.MeshStandardMaterial({ color: 0xa16207, roughness: 0.85 });
+            [-0.25, 0.25].forEach((rot, idx) => {
+                const plank = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.24, 0.12), plankMat);
+                plank.position.set(pos.x, 1.45 + idx * 0.45, pos.z + 0.32);
+                plank.rotation.z = rot;
+                planksGroup.add(plank);
+            });
+            this.scene.add(planksGroup);
+
+            // Visual Seal 2: Electronic Keypad Box (Powered by Main Fuse)
+            const fuseBox = new THREE.Mesh(
+                new THREE.BoxGeometry(0.45, 0.55, 0.18),
+                new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.5 })
+            );
+            fuseBox.position.set(pos.x - 1.05, 1.55, pos.z + 0.32);
+            const statusLed = new THREE.Mesh(
+                new THREE.SphereGeometry(0.06, 8, 8),
+                new THREE.MeshBasicMaterial({ color: 0xef4444 })
+            );
+            statusLed.position.set(0, 0.14, 0.1);
+            fuseBox.add(statusLed);
+            this.scene.add(fuseBox);
+
+            // Visual Seal 3: Heavy Brass Deadbolt (Unlocked by Master Key)
+            const deadbolt = new THREE.Mesh(
+                new THREE.BoxGeometry(0.38, 0.38, 0.18),
+                new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.8, roughness: 0.25 })
+            );
+            deadbolt.position.set(pos.x + 1.05, 1.35, pos.z + 0.32);
+            this.scene.add(deadbolt);
+
+            this.exitDoor = {
+                pos: pos.clone(),
+                mesh,
+                planksGroup,
+                fuseBox,
+                statusLed,
+                deadbolt,
+                planksRemoved: false,
+                fuseInstalled: false,
+                keyUnlocked: false
+            };
+            mesh.userData.interactType = 'exitDoor';
+        }
+
+        createWardrobe(col, row, pos, trimMat) {
+            // Tall wooden wardrobe with slatted doors that player can hide inside
+            const w = 1.45, h = 2.55, d = 1.05;
+            const group = new THREE.Group();
+            group.position.set(pos.x, 0, pos.z);
+
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x4a2c18, roughness: 0.7 });
+            const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyMat);
+            body.position.y = h / 2;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            group.add(body);
+
+            // Gold handles on front
+            const handleMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.8 });
+            [-0.12, 0.12].forEach(hx => {
+                const handle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 0.08), handleMat);
+                handle.position.set(hx, 1.25, d / 2 + 0.03);
+                group.add(handle);
+            });
+
+            this.scene.add(group);
+            this.addStaticCollider(pos.x, pos.z, w, d);
+
+            const wardrobeObj = {
+                col,
+                row,
+                pos: pos.clone(),
+                exitPos: new THREE.Vector3(pos.x, 0, pos.z + 1.15),
+                mesh: body
+            };
+            body.userData.interactType = 'wardrobe';
+            body.userData.wardrobeObj = wardrobeObj;
+            this.wardrobes.push(wardrobeObj);
+        }
+
+        createTable(col, row, pos, trimMat) {
+            const w = 1.7, h = 0.88, d = 1.1;
+            const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), trimMat);
+            top.position.set(pos.x, h, pos.z);
+            top.castShadow = true;
+            top.receiveShadow = true;
+            this.scene.add(top);
+
+            const legGeo = new THREE.BoxGeometry(0.12, h, 0.12);
+            [[-w / 2 + 0.12, -d / 2 + 0.12], [w / 2 - 0.12, -d / 2 + 0.12],
+             [-w / 2 + 0.12, d / 2 - 0.12], [w / 2 - 0.12, d / 2 - 0.12]].forEach(([lx, lz]) => {
+                const leg = new THREE.Mesh(legGeo, trimMat);
+                leg.position.set(pos.x + lx, h / 2, pos.z + lz);
+                this.scene.add(leg);
+            });
+
+            this.addStaticCollider(pos.x, pos.z, w, d);
+        }
+
+        spawnEscapeItems() {
+            // Spawn the 3 escape items on distinct tables across different wings of the manor
+            const itemConfigs = [
+                {
+                    id: 'crowbar',
+                    name: 'Steel Crowbar',
+                    col: 3,
+                    row: 1, // NW Bedroom Table
+                    color: 0xdc2626
+                },
+                {
+                    id: 'fuse',
+                    name: 'Main Power Fuse',
+                    col: 10,
+                    row: 1, // NE Study Desk
+                    color: 0x38bdf8
+                },
+                {
+                    id: 'key',
+                    name: 'Ornate Master Key',
+                    col: 10,
+                    row: 10, // SE Kitchen Counter
+                    color: 0xfacc15
+                }
+            ];
+
+            itemConfigs.forEach(cfg => {
+                const pos = this.gridToWorld(cfg.col, cfg.row);
+                pos.y = 1.02; // Resting neatly on top of the table (h = 0.88)
+
+                const mesh = this.createItemMesh(cfg.id, cfg.color);
+                mesh.position.copy(pos);
+                this.scene.add(mesh);
+
+                const itemObj = {
+                    id: cfg.id,
+                    name: cfg.name,
+                    mesh,
+                    collected: false
+                };
+                mesh.traverse(child => {
+                    if (child.isMesh) {
+                        child.userData.interactType = 'item';
+                        child.userData.itemObj = itemObj;
+                    }
+                });
+                this.items.push(itemObj);
+            });
+        }
+
+        createItemMesh(id, colorHex) {
+            const group = new THREE.Group();
+            const mat = new THREE.MeshStandardMaterial({
+                color: colorHex,
+                emissive: colorHex,
+                emissiveIntensity: 0.25,
+                metalness: 0.65,
+                roughness: 0.25
+            });
+
+            if (id === 'crowbar') {
+                const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.75, 8), mat);
+                shaft.rotation.z = Math.PI / 2;
+                const hook = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.028, 8, 12, Math.PI), mat);
+                hook.position.set(0.36, 0.08, 0);
+                group.add(shaft, hook);
+            } else if (id === 'fuse') {
+                const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.36, 12), mat);
+                cyl.rotation.z = Math.PI / 2;
+                const cap1 = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.07, 12), new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.9 }));
+                cap1.rotation.z = Math.PI / 2;
+                cap1.position.x = 0.18;
+                const cap2 = cap1.clone();
+                cap2.position.x = -0.18;
+                group.add(cyl, cap1, cap2);
+            } else {
+                // Master Key
+                const bow = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 8, 16), mat);
+                bow.rotation.x = Math.PI / 2;
+                bow.position.x = -0.18;
+                const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.36, 8), mat);
+                stem.rotation.z = Math.PI / 2;
+                stem.position.x = 0.08;
+                const bit = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, 0.09), mat);
+                bit.position.set(0.2, 0, 0.05);
+                group.add(bow, stem, bit);
+            }
+            return group;
+        }
+
+        // Check if a circle at (x, z) with radius r overlaps any static wall/furniture or closed door
+        collidesWithWorld(x, z, radius, ignoreDoors = false) {
+            // Static AABB checks
+            for (let i = 0; i < this.wallBoxes.length; i++) {
+                const b = this.wallBoxes[i];
+                const closestX = Math.max(b.minX, Math.min(x, b.maxX));
+                const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
+                const dx = x - closestX;
+                const dz = z - closestZ;
+                if (dx * dx + dz * dz < radius * radius) {
+                    return true;
+                }
+            }
+
+            // Closed Interior Doors check
+            if (!ignoreDoors) {
+                for (let i = 0; i < this.doors.length; i++) {
+                    const d = this.doors[i];
+                    if (!d.isOpen) {
+                        const halfW = d.isVerticalWall ? 0.18 : 0.72;
+                        const halfD = d.isVerticalWall ? 0.72 : 0.18;
+                        const closestX = Math.max(d.pos.x - halfW, Math.min(x, d.pos.x + halfW));
+                        const closestZ = Math.max(d.pos.z - halfD, Math.min(z, d.pos.z + halfD));
+                        const dx = x - closestX;
+                        const dz = z - closestZ;
+                        if (dx * dx + dz * dz < radius * radius) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Grid walkability check for A* Pathfinding
+        isCellWalkable(col, row) {
+            if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return false;
+            const ch = MANOR_BLUEPRINT[row][col];
+            // Caretaker can walk through floor (.) and openable doorways (D),
+            // and navigates cleanly around walls (#, W), furniture (T), and wardrobes (H)!
+            return ch === '.' || ch === 'D';
+        }
+
+        // A* Pathfinding on Manor Grid so the Caretaker NEVER walks through walls
+        findPath(startPos, targetPos) {
+            const start = this.worldToGrid(startPos.x, startPos.z);
+            let goal = this.worldToGrid(targetPos.x, targetPos.z);
+
+            // If target is standing next to a non-walkable cell (e.g., wardrobe or table), snap goal to nearest walkable neighbor
+            if (!this.isCellWalkable(goal.col, goal.row)) {
+                const dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
+                for (const [dc, dr] of dirs) {
+                    if (this.isCellWalkable(goal.col + dc, goal.row + dr)) {
+                        goal = { col: goal.col + dc, row: goal.row + dr };
+                        break;
+                    }
+                }
+            }
+
+            const openSet = [{ col: start.col, row: start.row, g: 0, f: 0, parent: null }];
+            const closed = new Set();
+            const key = (c, r) => `${c},${r}`;
+
+            while (openSet.length > 0) {
+                openSet.sort((a, b) => a.f - b.f);
+                const current = openSet.shift();
+                const cKey = key(current.col, current.row);
+
+                if (current.col === goal.col && current.row === goal.row) {
+                    const waypoints = [];
+                    let curr = current;
+                    while (curr.parent) {
+                        waypoints.unshift(this.gridToWorld(curr.col, curr.row));
+                        curr = curr.parent;
+                    }
+                    return waypoints;
+                }
+
+                closed.add(cKey);
+
+                // 4-directional cardinal steps guarantee zero corner-clipping through walls
+                const neighbors = [
+                    [current.col + 1, current.row],
+                    [current.col - 1, current.row],
+                    [current.col, current.row + 1],
+                    [current.col, current.row - 1]
+                ];
+
+                for (const [nc, nr] of neighbors) {
+                    const nKey = key(nc, nr);
+                    if (closed.has(nKey) || !this.isCellWalkable(nc, nr)) continue;
+
+                    const gScore = current.g + 1;
+                    const hScore = Math.abs(nc - goal.col) + Math.abs(nr - goal.row);
+                    const existing = openSet.find(n => n.col === nc && n.row === nr);
+
+                    if (!existing) {
+                        openSet.push({ col: nc, row: nr, g: gScore, f: gScore + hScore, parent: current });
+                    } else if (gScore < existing.g) {
+                        existing.g = gScore;
+                        existing.f = gScore + hScore;
+                        existing.parent = current;
+                    }
+                }
+            }
+            return [];
+        }
+
+        // Line-of-sight check between two 3D points (blocked by walls, furniture, AND closed doors)
+        hasLineOfSight(posA, posB) {
+            const dx = posB.x - posA.x;
+            const dz = posB.z - posA.z;
+            const dist = Math.hypot(dx, dz);
+            const steps = Math.ceil(dist / 0.35);
+
+            for (let i = 1; i < steps; i++) {
+                const t = i / steps;
+                const sx = posA.x + dx * t;
+                const sz = posA.z + dz * t;
+                if (this.collidesWithWorld(sx, sz, 0.12, false)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        update(dt) {
+            // Smoothly animate doors opening/closing
+            for (const door of this.doors) {
+                door.pivot.rotation.y += (door.targetRotY - door.pivot.rotation.y) * Math.min(1, dt * 8);
+            }
+            // Gently bob & spin uncollected escape items
+            const time = performance.now() * 0.002;
+            for (const item of this.items) {
+                if (!item.collected) {
+                    item.mesh.rotation.y = time;
+                    item.mesh.position.y = 1.02 + Math.sin(time * 2) * 0.04;
+                }
+            }
+        }
+    }
+
+    // ============================================================================
+    // 4. GROUNDED, FAIR ENEMY AI ("THE CARETAKER")
+    // ============================================================================
+    class GroundedStalker {
+        constructor(scene, world, sound) {
+            this.scene = scene;
+            this.world = world;
+            this.sound = sound;
+
+            // Grounded firmly at Y = 0 (NO floating!)
+            this.position = this.world.gridToWorld(3, 1); // Starts upstairs/NW wing away from Foyer
+            this.yaw = 0;
+            this.radius = 0.42;
+
+            // Fair Movement Speeds (Player walk = 4.2 m/s, Player sprint = 6.8 m/s)
+            this.patrolSpeed = 2.4;
+            this.investigateSpeed = 3.3;
+            this.chaseSpeed = 4.65; // Slightly faster than walk, clearly slower than sprint!
+
+            this.state = 'PATROL'; // 'PATROL' | 'INVESTIGATE' | 'CHASE'
+            this.path = [];
+            this.repathTimer = 0;
+            this.searchTimer = 0;
+            this.doorOpenCooldown = 0;
+            this.stepTimer = 0;
+            this.walkCycle = 0;
+
+            // Patrol waypoints across all wings of the manor
+            this.patrolPoints = [
+                this.world.gridToWorld(2, 2),   // Bedroom
+                this.world.gridToWorld(10, 2),  // Study
+                this.world.gridToWorld(6, 6),   // Central Hall
+                this.world.gridToWorld(2, 10),  // Living Room
+                this.world.gridToWorld(10, 10), // Kitchen
+                this.world.gridToWorld(6, 12)   // Near Foyer
+            ];
+            this.patrolIndex = 1;
+
+            this.buildCharacterMesh();
+        }
+
+        buildCharacterMesh() {
+            this.root = new THREE.Group();
+            this.root.position.copy(this.position);
+
+            const dressMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.9 });
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xc7b8a8, roughness: 0.7 });
+            const hairMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.85 });
+            const apronMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.85 });
+
+            // Left & Right Legs (Articulated walking cycle, planted on y=0)
+            const legGeo = new THREE.CylinderGeometry(0.08, 0.07, 0.82, 8);
+            this.leftLeg = new THREE.Group();
+            this.leftLeg.position.set(-0.14, 0.82, 0);
+            const lLegMesh = new THREE.Mesh(legGeo, dressMat);
+            lLegMesh.position.y = -0.41;
+            this.leftLeg.add(lLegMesh);
+
+            this.rightLeg = new THREE.Group();
+            this.rightLeg.position.set(0.14, 0.82, 0);
+            const rLegMesh = new THREE.Mesh(legGeo, dressMat);
+            rLegMesh.position.y = -0.41;
+            this.rightLeg.add(rLegMesh);
+
+            // Torso & Tattered Apron
+            this.torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.92, 10), dressMat);
+            this.torso.position.y = 1.22;
+            this.torso.castShadow = true;
+
+            const apron = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.75, 0.06), apronMat);
+            apron.position.set(0, 1.15, 0.22);
+
+            // Head, Grey Bun & Glowing Pale Eyes
+            this.head = new THREE.Group();
+            this.head.position.set(0, 1.84, 0.04);
+            const skull = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 12), skinMat);
+            const bun = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), hairMat);
+            bun.position.set(0, 0.08, -0.18);
+
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+            const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 6), eyeMat);
+            leftEye.position.set(-0.07, 0.02, 0.17);
+            const rightEye = leftEye.clone();
+            rightEye.position.x = 0.07;
+
+            this.head.add(skull, bun, leftEye, rightEye);
+
+            // Left & Right Arms (Right arm carries a heavy wooden cane/bat)
+            const armGeo = new THREE.CylinderGeometry(0.06, 0.05, 0.72, 8);
+            this.leftArm = new THREE.Group();
+            this.leftArm.position.set(-0.3, 1.58, 0);
+            const lArmMesh = new THREE.Mesh(armGeo, dressMat);
+            lArmMesh.position.y = -0.34;
+            this.leftArm.add(lArmMesh);
+
+            this.rightArm = new THREE.Group();
+            this.rightArm.position.set(0.3, 1.58, 0);
+            const rArmMesh = new THREE.Mesh(armGeo, dressMat);
+            rArmMesh.position.y = -0.34;
+            this.rightArm.add(rArmMesh);
+
+            // Heavy Wooden Bat/Cane held in right hand
+            const bat = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.045, 0.025, 0.85, 8),
+                new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.7 })
+            );
+            bat.rotation.x = Math.PI / 2.3;
+            bat.position.set(0, -0.64, 0.32);
+            this.rightArm.add(bat);
+
+            this.root.add(this.leftLeg, this.rightLeg, this.torso, apron, this.head, this.leftArm, this.rightArm);
+            this.scene.add(this.root);
+        }
+
+        hearNoise(noisePos) {
+            if (this.state === 'CHASE') return; // Already chasing player
+            this.state = 'INVESTIGATE';
+            this.searchTimer = 6.0;
+            this.path = this.world.findPath(this.position, noisePos);
+        }
+
+        update(dt, player) {
+            this.repathTimer -= dt;
+            this.doorOpenCooldown = Math.max(0, this.doorOpenCooldown - dt);
+
+            const toPlayer = new THREE.Vector3().subVectors(player.position, this.position);
+            toPlayer.y = 0;
+            const distToPlayer = toPlayer.length();
+
+            // 1. Fair Line-of-Sight Detection (Blocked by walls, closed doors, AND player hiding in wardrobe)
+            let canSeePlayer = false;
+            if (!player.isHiding && distToPlayer < 16.5) {
+                const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+                const dirToPlayer = toPlayer.clone().normalize();
+                const dot = forward.dot(dirToPlayer);
+                // 130-degree forward vision cone, or immediate peripheral awareness within 2.4m
+                if (dot > 0.35 || distToPlayer < 2.4) {
+                    if (this.world.hasLineOfSight(this.position, player.position)) {
+                        canSeePlayer = true;
+                    }
+                }
+            }
+
+            // State Transitions
+            if (canSeePlayer) {
+                if (this.state !== 'CHASE') {
+                    this.sound.playAlertStinger();
+                }
+                this.state = 'CHASE';
+                this.searchTimer = 4.5;
+                if (this.repathTimer <= 0) {
+                    this.path = this.world.findPath(this.position, player.position);
+                    this.repathTimer = 0.35;
+                }
+            } else if (this.state === 'CHASE') {
+                // Lost direct sight of player (e.g., player turned a corner, closed a door, or entered wardrobe)
+                this.searchTimer -= dt;
+                if (this.searchTimer <= 0) {
+                    this.state = 'PATROL';
+                    this.path = this.world.findPath(this.position, this.patrolPoints[this.patrolIndex]);
+                }
+            } else if (this.state === 'INVESTIGATE') {
+                this.searchTimer -= dt;
+                if (this.searchTimer <= 0 || this.path.length === 0) {
+                    this.state = 'PATROL';
+                    this.path = this.world.findPath(this.position, this.patrolPoints[this.patrolIndex]);
+                }
+            } else if (this.state === 'PATROL') {
+                if (this.path.length === 0) {
+                    this.patrolIndex = (this.patrolIndex + 1) % this.patrolPoints.length;
+                    this.path = this.world.findPath(this.position, this.patrolPoints[this.patrolIndex]);
+                }
+            }
+
+            // 2. Open any closed interior door directly in front of her (fair delay)
+            for (const door of this.world.doors) {
+                if (!door.isOpen && this.position.distanceTo(door.pos) < 1.55) {
+                    if (this.doorOpenCooldown <= 0) {
+                        door.isOpen = true;
+                        door.targetRotY = door.baseRotY + Math.PI / 2;
+                        this.sound.playDoorCreak(true);
+                        this.doorOpenCooldown = 0.8;
+                    }
+                    return; // Pause briefly while opening the door so player gets a fair cue!
+                }
+            }
+
+            // 3. Follow A* Waypoints along the floor (Zero wall clipping)
+            let moveSpeed = this.patrolSpeed;
+            if (this.state === 'INVESTIGATE') moveSpeed = this.investigateSpeed;
+            if (this.state === 'CHASE') moveSpeed = this.chaseSpeed;
+
+            let isMoving = false;
+            if (this.path.length > 0) {
+                const targetWp = this.path[0];
+                const stepVec = new THREE.Vector3().subVectors(targetWp, this.position);
+                stepVec.y = 0;
+                const distWp = stepVec.length();
+
+                if (distWp < 0.25) {
+                    this.path.shift();
+                } else {
+                    isMoving = true;
+                    stepVec.normalize();
+                    const desiredYaw = Math.atan2(stepVec.x, stepVec.z);
+                    // Smooth turn toward waypoint
+                    let diff = desiredYaw - this.yaw;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    this.yaw += diff * Math.min(1, dt * 9);
+
+                    const nextX = this.position.x + stepVec.x * moveSpeed * dt;
+                    const nextZ = this.position.z + stepVec.z * moveSpeed * dt;
+
+                    // Extra safety collision check against static walls
+                    if (!this.world.collidesWithWorld(nextX, this.position.z, this.radius, true)) {
+                        this.position.x = nextX;
+                    }
+                    if (!this.world.collidesWithWorld(this.position.x, nextZ, this.radius, true)) {
+                        this.position.z = nextZ;
+                    }
+                }
+            }
+
+            // 4. Grounded Animation & Spatial Footstep Audio
+            this.position.y = 0; // Always firmly planted on floor
+            this.root.position.copy(this.position);
+            this.root.rotation.y = this.yaw;
+
+            if (isMoving) {
+                this.walkCycle += dt * moveSpeed * 3.1;
+                const swing = Math.sin(this.walkCycle) * 0.55;
+                this.leftLeg.rotation.x = swing;
+                this.rightLeg.rotation.x = -swing;
+                this.leftArm.rotation.x = -swing * 0.7;
+                this.rightArm.rotation.x = this.state === 'CHASE' ? -1.1 + swing * 0.3 : swing * 0.6;
+                this.torso.position.y = 1.22 + Math.abs(Math.cos(this.walkCycle)) * 0.04;
+
+                this.stepTimer -= dt * (moveSpeed / 2.5);
+                if (this.stepTimer <= 0) {
+                    this.stepTimer = 0.52;
+                    const audibility = Math.max(0, 1 - distToPlayer / 22);
+                    if (audibility > 0.05) {
+                        this.sound.playFootstep(false, true, audibility);
+                    }
+                }
+            } else {
+                this.leftLeg.rotation.x = 0;
+                this.rightLeg.rotation.x = 0;
+            }
+
+            // 5. Catch Check (Only if player is NOT hiding in a wardrobe and within melee reach)
+            if (!player.isHiding && distToPlayer < 1.15 && this.world.hasLineOfSight(this.position, player.position)) {
+                return 'CAUGHT';
+            }
+            return 'OK';
+        }
+    }
+
+    // ============================================================================
+    // 5. FIRST-PERSON PLAYER CONTROLLER & INTERACTION SYSTEM
+    // ============================================================================
+    class PlayerController {
+        constructor(camera, world, sound) {
+            this.camera = camera;
+            this.world = world;
+            this.sound = sound;
+
+            // Start inside the South Foyer facing the locked Front Door & Hallway
+            const spawn = this.world.gridToWorld(6, 12);
+            this.position = new THREE.Vector3(spawn.x, 0, spawn.z);
+            this.yaw = Math.PI; // Facing North into the manor
+            this.pitch = 0;
+
+            this.radius = 0.38;
+            this.standEyeHeight = 1.65;
+            this.crouchEyeHeight = 0.98;
+            this.currentEyeHeight = this.standEyeHeight;
+
+            this.walkSpeed = 4.2;
+            this.sprintSpeed = 6.7;
+            this.crouchSpeed = 2.2;
+
+            this.stamina = 100;
+            this.isCrouching = false;
+            this.isHiding = false;
+            this.currentWardrobe = null;
+            this.heldItem = null;
+
+            this.keys = {};
+            this.stepTimer = 0;
+            this.raycaster = new THREE.Raycaster();
+            this.raycaster.far = 3.2;
+
+            this.syncCamera();
+        }
+
+        syncCamera() {
+            this.camera.position.set(
+                this.position.x,
+                this.currentEyeHeight,
+                this.position.z
+            );
+            const euler = new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ');
+            this.camera.quaternion.setFromEuler(euler);
+        }
+
+        onMouseMove(dx, dy) {
+            const sensitivity = 0.0022;
+            this.yaw -= dx * sensitivity;
+            this.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, this.pitch - dy * sensitivity));
+        }
+
+        toggleCrouch() {
+            if (this.isHiding) return;
+            this.isCrouching = !this.isCrouching;
+        }
+
+        dropHeldItem(stalker) {
+            if (!this.heldItem || this.isHiding) return null;
+            const item = this.heldItem;
+            this.heldItem = null;
+
+            // Place item neatly on the floor in front of the player
+            const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+            const dropPos = this.position.clone().addScaledVector(forward, 0.85);
+            if (this.world.collidesWithWorld(dropPos.x, dropPos.z, 0.25, false)) {
+                dropPos.copy(this.position);
+            }
+            item.mesh.position.set(dropPos.x, 0.14, dropPos.z);
+            item.mesh.visible = true;
+            item.collected = false;
+
+            // Dropping an item makes a loud clatter that attracts the Caretaker!
+            this.sound.playDropNoise();
+            stalker.hearNoise(dropPos);
+            return item.name;
+        }
+
+        getTargetInteractable() {
+            if (this.isHiding) {
+                return { type: 'exitWardrobe', label: 'Press [E] to Step Out of Wardrobe' };
+            }
+
+            this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+            const hitMeshes = [];
+            this.world.scene.traverse(obj => {
+                if (obj.isMesh && obj.userData.interactType) {
+                    hitMeshes.push(obj);
+                }
+            });
+
+            const hits = this.raycaster.intersectObjects(hitMeshes, false);
+            if (hits.length === 0) return null;
+
+            const hit = hits[0].object;
+            const type = hit.userData.interactType;
+
+            if (type === 'door') {
+                const d = hit.userData.doorObj;
+                return {
+                    type: 'door',
+                    doorObj: d,
+                    label: d.isOpen ? 'Press [E] to Close Door' : 'Press [E] to Open Door'
+                };
+            }
+            if (type === 'item') {
+                const item = hit.userData.itemObj;
+                if (item.collected) return null;
+                return {
+                    type: 'item',
+                    itemObj: item,
+                    label: `Press [E] to Pick Up ${item.name}`
+                };
+            }
+            if (type === 'wardrobe') {
+                return {
+                    type: 'wardrobe',
+                    wardrobeObj: hit.userData.wardrobeObj,
+                    label: 'Press [E] to Hide Inside Wardrobe'
+                };
+            }
+            if (type === 'exitDoor') {
+                const ed = this.world.exitDoor;
+                if (this.heldItem) {
+                    if (this.heldItem.id === 'crowbar' && !ed.planksRemoved) {
+                        return { type: 'exitDoor', label: 'Press [E] to Pry Planks with Crowbar' };
+                    }
+                    if (this.heldItem.id === 'fuse' && !ed.fuseInstalled) {
+                        return { type: 'exitDoor', label: 'Press [E] to Insert Main Power Fuse' };
+                    }
+                    if (this.heldItem.id === 'key' && !ed.keyUnlocked) {
+                        return { type: 'exitDoor', label: 'Press [E] to Unlock Deadbolt with Master Key' };
+                    }
+                }
+                if (ed.planksRemoved && ed.fuseInstalled && ed.keyUnlocked) {
+                    return { type: 'exitDoor', label: 'Press [E] to Open Front Door & Escape!' };
+                }
+                return { type: 'exitDoor', label: 'Locked Exit Door (Requires Crowbar, Fuse & Master Key)' };
+            }
+            return null;
+        }
+
+        interact(stalker, callbacks) {
+            const target = this.getTargetInteractable();
+            if (!target) return;
+
+            if (target.type === 'exitWardrobe') {
+                this.isHiding = false;
+                if (this.currentWardrobe) {
+                    this.position.copy(this.currentWardrobe.exitPos);
+                    this.currentWardrobe = null;
+                }
+                this.sound.playDoorCreak(true);
+                callbacks.onHideChange(false);
+                return;
+            }
+
+            if (target.type === 'door') {
+                const d = target.doorObj;
+                d.isOpen = !d.isOpen;
+                d.targetRotY = d.isOpen ? d.baseRotY + Math.PI / 2 : d.baseRotY;
+                this.sound.playDoorCreak(d.isOpen);
+                return;
+            }
+
+            if (target.type === 'wardrobe') {
+                // Player can only hide unseen if Caretaker doesn't watch them step inside
+                this.isHiding = true;
+                this.isCrouching = false;
+                this.currentWardrobe = target.wardrobeObj;
+                this.position.copy(target.wardrobeObj.pos);
+                this.yaw = 0; // Face outward through wardrobe slats
+                this.sound.playDoorCreak(false);
+                callbacks.onHideChange(true);
+                return;
+            }
+
+            if (target.type === 'item') {
+                if (this.heldItem) {
+                    // Automatically swap held item onto the floor
+                    this.dropHeldItem(stalker);
+                }
+                const item = target.itemObj;
+                item.collected = true;
+                item.mesh.visible = false;
+                this.heldItem = item;
+                this.sound.playPickup();
+                callbacks.onInventoryChange(this.heldItem);
+                callbacks.onToast(`Picked up ${item.name}`);
+                return;
+            }
+
+            if (target.type === 'exitDoor') {
+                const ed = this.world.exitDoor;
+                if (this.heldItem) {
+                    if (this.heldItem.id === 'crowbar' && !ed.planksRemoved) {
+                        ed.planksRemoved = true;
+                        ed.planksGroup.visible = false;
+                        this.heldItem = null;
+                        this.sound.playUnlockStep();
+                        callbacks.onInventoryChange(null);
+                        callbacks.onLockProgress();
+                        callbacks.onToast('Wooden planks pried off!');
+                        return;
+                    }
+                    if (this.heldItem.id === 'fuse' && !ed.fuseInstalled) {
+                        ed.fuseInstalled = true;
+                        ed.statusLed.material.color.setHex(0x22c55e);
+                        this.heldItem = null;
+                        this.sound.playUnlockStep();
+                        callbacks.onInventoryChange(null);
+                        callbacks.onLockProgress();
+                        callbacks.onToast('Electronic keypad powered!');
+                        return;
+                    }
+                    if (this.heldItem.id === 'key' && !ed.keyUnlocked) {
+                        ed.keyUnlocked = true;
+                        ed.deadbolt.visible = false;
+                        this.heldItem = null;
+                        this.sound.playUnlockStep();
+                        callbacks.onInventoryChange(null);
+                        callbacks.onLockProgress();
+                        callbacks.onToast('Heavy deadbolt unlocked!');
+                        return;
+                    }
+                }
+
+                if (ed.planksRemoved && ed.fuseInstalled && ed.keyUnlocked) {
+                    this.sound.playVictory();
+                    callbacks.onVictory();
+                } else {
+                    callbacks.onToast('Find all 3 tools to remove the locks on this door.');
+                }
+            }
+        }
+
+        update(dt, stalker) {
+            // Smooth crouch camera height transition
+            const targetEye = this.isCrouching ? this.crouchEyeHeight : this.standEyeHeight;
+            this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, dt * 10);
+
+            if (this.isHiding) {
+                this.stamina = Math.min(100, this.stamina + dt * 18);
+                this.syncCamera();
+                return;
+            }
+
+            // Gather WASD / Arrow movement input
+            let forwardInput = 0;
+            let rightInput = 0;
+            if (this.keys['KeyW'] || this.keys['ArrowUp']) forwardInput += 1;
+            if (this.keys['KeyS'] || this.keys['ArrowDown']) forwardInput -= 1;
+            if (this.keys['KeyD'] || this.keys['ArrowRight']) rightInput += 1;
+            if (this.keys['KeyA'] || this.keys['ArrowLeft']) rightInput -= 1;
+
+            const isMoving = forwardInput !== 0 || rightInput !== 0;
+            const wantsSprint = (this.keys['ShiftLeft'] || this.keys['ShiftRight']) && isMoving && !this.isCrouching;
+            const isSprinting = wantsSprint && this.stamina > 2;
+
+            // Stamina management
+            if (isSprinting) {
+                this.stamina = Math.max(0, this.stamina - dt * 26);
+            } else {
+                this.stamina = Math.min(100, this.stamina + dt * (isMoving ? 10 : 20));
+            }
+
+            let speed = this.walkSpeed;
+            if (this.isCrouching) speed = this.crouchSpeed;
+            else if (isSprinting) speed = this.sprintSpeed;
+
+            if (isMoving) {
+                const forwardVec = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+                const rightVec = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+                const moveDir = new THREE.Vector3()
+                    .addScaledVector(forwardVec, forwardInput)
+                    .addScaledVector(rightVec, rightInput)
+                    .normalize();
+
+                const nextX = this.position.x + moveDir.x * speed * dt;
+                const nextZ = this.position.z + moveDir.z * speed * dt;
+
+                // Axis-separated sliding collision so player glides smoothly along walls
+                if (!this.world.collidesWithWorld(nextX, this.position.z, this.radius, false)) {
+                    this.position.x = nextX;
+                }
+                if (!this.world.collidesWithWorld(this.position.x, nextZ, this.radius, false)) {
+                    this.position.z = nextZ;
+                }
+
+                // Footsteps & Sound Propagation
+                this.stepTimer -= dt * (speed / 3.8);
+                if (this.stepTimer <= 0) {
+                    this.stepTimer = 0.48;
+                    if (!this.isCrouching) {
+                        this.sound.playFootstep(isSprinting, false, 1.0);
+                        // Sprinting within 11m alerts the Caretaker to investigate!
+                        if (isSprinting && this.position.distanceTo(stalker.position) < 11.5) {
+                            stalker.hearNoise(this.position);
+                        }
+                    }
+                }
+            }
+
+            this.syncCamera();
+        }
+    }
+
+    // ============================================================================
+    // 6. MAIN GAME CONTROLLER & UI ORCHESTRATION
+    // ============================================================================
+    class HorrorGameApp {
+        constructor() {
+            this.container = document.getElementById('game-container');
+            this.sound = new SoundEngine();
+
+            this.scene = new THREE.Scene();
+            this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 120);
+            this.renderer = new THREE.WebGLRenderer({ antialias: true });
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            this.renderer.shadowMap.enabled = true;
+            this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            this.container.appendChild(this.renderer.domElement);
+
+            this.gameState = 'MENU'; // 'MENU' | 'PLAYING' | 'PAUSED' | 'GAMEOVER' | 'VICTORY'
+            this.elapsedSeconds = 0;
+            this.lastFrameTime = performance.now();
+            this.toastTimeout = null;
+
+            this.bindEvents();
+            this.initSession();
+        }
+
+        initSession() {
+            // Clear existing scene objects if restarting
+            while (this.scene.children.length > 0) {
+                this.scene.remove(this.scene.children[0]);
+            }
+
+            this.world = new ManorWorld(this.scene, this.sound);
+            this.player = new PlayerController(this.camera, this.world, this.sound);
+            this.stalker = new GroundedStalker(this.scene, this.world, this.sound);
+            this.elapsedSeconds = 0;
+
+            this.resetHUD();
+        }
+
+        resetHUD() {
+            document.getElementById('locks-counter').textContent = '0 / 3';
+            ['obj-crowbar', 'obj-fuse', 'obj-key'].forEach(id => {
+                const el = document.getElementById(id);
+                el.classList.remove('line-through', 'text-emerald-400');
+                el.classList.add('text-stone-300');
+                el.querySelector('span').textContent = '';
+                el.querySelector('span').classList.remove('bg-emerald-500', 'border-emerald-400', 'text-stone-950');
+            });
+            document.getElementById('held-item-name').textContent = 'Empty Hands';
+            document.getElementById('drop-hint').classList.add('hidden');
+            document.getElementById('hiding-overlay').classList.add('hidden');
+            document.getElementById('danger-vignette').style.opacity = '0';
+        }
+
+        showToast(msg) {
+            const toast = document.getElementById('toast-msg');
+            toast.textContent = msg;
+            toast.classList.remove('hidden');
+            clearTimeout(this.toastTimeout);
+            this.toastTimeout = setTimeout(() => toast.classList.add('hidden'), 2600);
+        }
+
+        requestLock() {
+            try {
+                this.renderer.domElement.requestPointerLock();
+            } catch (e) {
+                // Fallback if sandbox blocks pointer lock
+            }
+        }
+
+        startGame() {
+            this.sound.init();
+            this.initSession();
+            this.gameState = 'PLAYING';
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('gameover-screen').classList.add('hidden');
+            document.getElementById('victory-screen').classList.add('hidden');
+            document.getElementById('pause-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            this.requestLock();
+        }
+
+        triggerGameOver() {
+            this.gameState = 'GAMEOVER';
+            this.sound.playJumpscare();
+            if (document.pointerLockElement) {
+                document.exitPointerLock();
+            }
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('hiding-overlay').classList.add('hidden');
+            document.getElementById('gameover-screen').classList.remove('hidden');
+        }
+
+        triggerVictory() {
+            this.gameState = 'VICTORY';
+            if (document.pointerLockElement) {
+                document.exitPointerLock();
+            }
+            const mins = String(Math.floor(this.elapsedSeconds / 60)).padStart(2, '0');
+            const secs = String(Math.floor(this.elapsedSeconds % 60)).padStart(2, '0');
+            document.getElementById('escape-time-stat').textContent = `Escape Time: ${mins}:${secs}`;
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('victory-screen').classList.remove('hidden');
+        }
+
+        bindEvents() {
+            window.addEventListener('resize', () => {
+                this.camera.aspect = window.innerWidth / window.innerHeight;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            document.getElementById('start-btn').addEventListener('click', () => this.startGame());
+            document.getElementById('retry-btn').addEventListener('click', () => this.startGame());
+            document.getElementById('play-again-btn').addEventListener('click', () => this.startGame());
+            document.getElementById('resume-btn').addEventListener('click', () => {
+                this.gameState = 'PLAYING';
+                document.getElementById('pause-screen').classList.add('hidden');
+                this.requestLock();
+            });
+
+            document.getElementById('mute-btn').addEventListener('click', () => this.toggleAudio());
+
+            document.addEventListener('pointerlockchange', () => {
+                if (this.gameState === 'PLAYING' && document.pointerLockElement !== this.renderer.domElement) {
+                    this.gameState = 'PAUSED';
+                    document.getElementById('pause-screen').classList.remove('hidden');
+                }
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (this.gameState === 'PLAYING' && document.pointerLockElement === this.renderer.domElement) {
+                    this.player.onMouseMove(e.movementX, e.movementY);
+                }
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (!this.player) return;
+                this.player.keys[e.code] = true;
+
+                if (e.code === 'KeyM') {
+                    this.toggleAudio();
+                }
+
+                if (this.gameState !== 'PLAYING') return;
+
+                if (e.code === 'KeyC') {
+                    this.player.toggleCrouch();
+                } else if (e.code === 'KeyQ') {
+                    const droppedName = this.player.dropHeldItem(this.stalker);
+                    if (droppedName) {
+                        document.getElementById('held-item-name').textContent = 'Empty Hands';
+                        document.getElementById('drop-hint').classList.add('hidden');
+                        this.showToast(`Dropped ${droppedName} (She heard the noise!)`);
+                    }
+                } else if (e.code === 'KeyE') {
+                    this.player.interact(this.stalker, {
+                        onHideChange: (hiding) => {
+                            document.getElementById('hiding-overlay').classList.toggle('hidden', !hiding);
+                        },
+                        onInventoryChange: (item) => {
+                            document.getElementById('held-item-name').textContent = item ? item.name : 'Empty Hands';
+                            document.getElementById('drop-hint').classList.toggle('hidden', !item);
+                        },
+                        onLockProgress: () => this.updateLockChecklist(),
+                        onToast: (msg) => this.showToast(msg),
+                        onVictory: () => this.triggerVictory()
+                    });
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                if (this.player) {
+                    this.player.keys[e.code] = false;
+                }
+            });
+        }
+
+        toggleAudio() {
+            const muted = this.sound.toggleMute();
+            document.getElementById('mute-icon').textContent = muted ? '🔇' : '🔊';
+            document.getElementById('mute-label').textContent = muted ? 'Muted (M)' : 'Audio On (M)';
+        }
+
+        updateLockChecklist() {
+            const ed = this.world.exitDoor;
+            let count = 0;
+            const markDone = (id, done) => {
+                if (!done) return;
+                count++;
+                const el = document.getElementById(id);
+                el.classList.add('line-through', 'text-emerald-400');
+                el.classList.remove('text-stone-300');
+                const badge = el.querySelector('span');
+                badge.textContent = '✓';
+                badge.classList.add('bg-emerald-500', 'border-emerald-400', 'text-stone-950', 'font-bold');
+            };
+            markDone('obj-crowbar', ed.planksRemoved);
+            markDone('obj-fuse', ed.fuseInstalled);
+            markDone('obj-key', ed.keyUnlocked);
+            document.getElementById('locks-counter').textContent = `${count} / 3`;
+        }
+
+        updateHUD() {
+            // Stamina & Posture
+            const stam = Math.round(this.player.stamina);
+            document.getElementById('stamina-text').textContent = `${stam}%`;
+            const bar = document.getElementById('stamina-bar');
+            bar.style.width = `${stam}%`;
+            bar.className = `h-full transition-all duration-100 ${stam < 25 ? 'bg-red-500' : 'bg-emerald-500'}`;
+
+            document.getElementById('posture-label').textContent = this.player.isHiding
+                ? 'Hidden'
+                : (this.player.isCrouching ? 'Crouching (Silent)' : 'Standing');
+
+            // Interaction Prompt
+            const target = this.player.getTargetInteractable();
+            const promptEl = document.getElementById('interact-prompt');
+            const crosshair = document.getElementById('crosshair');
+            if (target) {
+                promptEl.classList.remove('hidden');
+                document.getElementById('interact-text').textContent = target.label;
+                crosshair.classList.add('scale-150', 'bg-amber-400');
+            } else {
+                promptEl.classList.add('hidden');
+                crosshair.classList.remove('scale-150', 'bg-amber-400');
+            }
+
+            // Proximity Tension, Heartbeat & AI State Badges
+            const dist = this.player.position.distanceTo(this.stalker.position);
+            const vignette = document.getElementById('danger-vignette');
+            if (dist < 10) {
+                const intensity = Math.max(0, Math.min(1, (10 - dist) / 8.5));
+                vignette.style.opacity = (intensity * 0.85).toFixed(2);
+                this.sound.playHeartbeat(intensity);
+            } else {
+                vignette.style.opacity = '0';
+            }
+
+            document.getElementById('chase-badge').classList.toggle('hidden', this.stalker.state !== 'CHASE');
+            document.getElementById('noise-badge').classList.toggle('hidden', this.stalker.state !== 'INVESTIGATE');
+        }
+
+        animate() {
+            requestAnimationFrame(() => this.animate());
+
+            const now = performance.now();
+            const dt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
+            this.lastFrameTime = now;
+
+            if (this.gameState === 'PLAYING') {
+                this.elapsedSeconds += dt;
+                this.world.update(dt);
+                this.player.update(dt, this.stalker);
+                const status = this.stalker.update(dt, this.player);
+                if (status === 'CAUGHT') {
+                    this.triggerGameOver();
+                    return;
+                }
+                this.updateHUD();
+            }
+
+            this.renderer.render(this.scene, this.camera);
+        }
+    }
+
+    // Start the game loop on window load
+    window.onload = function () {
+        const game = new HorrorGameApp();
+        game.animate();
+    };
+    </script>
+</body>
+</html>
